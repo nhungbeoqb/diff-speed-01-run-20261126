@@ -21,8 +21,10 @@
 //    first line alone.
 //
 // Speed: lines are interned to small integer ids once, the greedy search
-// runs on Int32Arrays with no per-step allocation, and the patch is built
-// with a single array join.
+// runs on Int32Arrays with no per-step allocation (one V array per depth,
+// kept for the backtrack; the insertion source of one diagonal is the
+// deletion source of the next, so it is carried, not re-read), and the
+// patch is built with a single array join.
 
 // Cut a text into lines, each keeping its trailing '\n' when it has one.
 function splitLines(t) {
@@ -91,11 +93,12 @@ export function run(input) {
 
   if (n > 0 || m > 0) {
     // ---- Myers greedy search over the middle, with trace ----
-    // V arrays are indexed by diagonal k in [-d, d] at depth d, stored
-    // at v[k + d]. A value of -1 marks a diagonal no valid path reaches
-    // at that depth (both moves from it would pass a text's end).
+    // One V array per depth, kept for the backtrack (v[k + d] at depth
+    // d). A value of -1 marks a diagonal no valid path reaches at that
+    // depth (both moves from it would pass a text's end).
     const trace = [];
     const maxD = n + m;
+    const endK = n - m; // the only diagonal that can reach both ends
     let D = -1;
     let vPrev = null;
     for (let d = 0; d <= maxD; d++) {
@@ -107,23 +110,29 @@ export function run(input) {
         v[0] = x;
         if (x === n && y === m) D = 0;
       } else {
-        for (let k = -d; k <= d; k += 2) {
+        // j = k + d runs over 0, 2, ..., 2d. The insertion source of
+        // this diagonal is the deletion source of the next one, so one
+        // value is carried across iterations instead of re-read.
+        let carry = vPrev[0]; // V_{d-1}[k + 1] for k = -d
+        for (let j = 0; j <= 2 * d; j += 2) {
+          const k = j - d;
           let x;
-          if (k === -d) {
+          if (j === 0) {
             // Only an insertion can reach this diagonal: from k + 1.
-            const pv = vPrev[k + 1 + (d - 1)];
-            // Insertion valid only while the new text has a line left.
-            if (pv < 0 || pv - (k + 1) >= m) { v[k + d] = -1; continue; }
-            x = pv;
-          } else if (k === d) {
+            // Insertion valid only while the new text has a line left:
+            // the source point's new index is carry - (k + 1). carry
+            // already holds vPrev[0], the source value, and stays as
+            // the next diagonal's deletion source.
+            if (carry < 0 || carry - (k + 1) >= m) { v[j] = -1; continue; }
+            x = carry;
+          } else if (j === 2 * d) {
             // Only a deletion can reach this diagonal: from k - 1.
-            const pv = vPrev[k - 1 + (d - 1)];
             // Deletion valid only while the old text has a line left.
-            if (pv < 0 || pv >= n) { v[k + d] = -1; continue; }
-            x = pv + 1;
+            if (carry < 0 || carry >= n) { v[j] = -1; continue; }
+            x = carry + 1;
           } else {
-            const delX = vPrev[k - 1 + (d - 1)];
-            const insX = vPrev[k + 1 + (d - 1)];
+            const delX = carry;
+            const insX = vPrev[j];
             const delValid = delX >= 0 && delX < n;
             const insValid = insX >= 0 && insX - (k + 1) < m;
             if (delValid && insValid) {
@@ -134,14 +143,17 @@ export function run(input) {
             } else if (insValid) {
               x = insX;
             } else {
-              v[k + d] = -1;
+              v[j] = -1;
+              carry = insX;
               continue;
             }
+            carry = insX;
           }
           let y = x - k;
           while (x < n && y < m && a[x] === b[y]) { x++; y++; }
-          v[k + d] = x;
-          if (x === n && y === m) { D = d; break; }
+          v[j] = x;
+          // Only diagonal endK can reach both ends.
+          if (j === d + endK && x === n && y === m) { D = d; break; }
         }
       }
       trace.push(v);
@@ -165,8 +177,8 @@ export function run(input) {
       } else if (k === d) {
         prevK = k - 1;
       } else {
-        const delX = pv[k - 1 + (d - 1)];
-        const insX = pv[k + 1 + (d - 1)];
+        const delX = pv[(k - 1) + (d - 1)];
+        const insX = pv[(k + 1) + (d - 1)];
         const delValid = delX >= 0 && delX < n;
         const insValid = insX >= 0 && insX - (k + 1) < m;
         // The same choice the forward pass made at this depth.
@@ -184,8 +196,7 @@ export function run(input) {
       const py = px - prevK;
       // The snake after the edit step: equal lines up to (x, y).
       let sx;
-      let sy;
-      if (prevK === k - 1) { sx = px + 1; sy = py; } else { sx = px; sy = py + 1; }
+      if (prevK === k - 1) { sx = px + 1; } else { sx = px; }
       for (let i = x - 1; i >= sx; i--) {
         // Snake lines sit on diagonal k, so new index = i - k.
         revT.push(0); revO.push(i); revN.push(i - k);
